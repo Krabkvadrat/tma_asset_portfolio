@@ -1,10 +1,14 @@
 import asyncio
+from datetime import datetime, timedelta
 
 import pytest
+from sqlalchemy import update
 
 from app import main as app_main
+from app.database import engine
+from app.models import ExchangeRate
 from app.services.snapshots import _resolve_rate
-from conftest import auth
+from conftest import auth, sync_engine
 from test_api import add_txn, seed_rate
 
 
@@ -44,35 +48,72 @@ def test_portfolio_in_rsd_values_crypto_through_eur(client):
     assert body["total_value"] == pytest.approx(0.5 * 50000 * 117)
 
 
-def test_background_refresh_runs_every_interval(monkeypatch):
-    calls = []
+def test_refresh_waits_a_day_then_retries_hourly_until_fresh(monkeypatch):
+    results = iter([False, False, True])
+    sleeps = []
 
-    async def fake_refresh(session):
-        calls.append(1)
-        if len(calls) == 3:
+    async def fake_refresh_once():
+        return next(results)
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 4:
             raise asyncio.CancelledError
-        return 0
 
-    monkeypatch.setattr(app_main, "refresh_exchange_rates", fake_refresh)
-    monkeypatch.setattr(app_main.settings, "RATE_REFRESH_INTERVAL", 0.01)
-
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(app_main.refresh_rates_forever())
-    assert len(calls) == 3
-
-
-def test_background_refresh_survives_a_failure(monkeypatch):
-    calls = []
-
-    async def flaky_refresh(session):
-        calls.append(1)
-        if len(calls) == 1:
-            raise RuntimeError("CoinGecko is down")
-        raise asyncio.CancelledError
-
-    monkeypatch.setattr(app_main, "refresh_exchange_rates", flaky_refresh)
-    monkeypatch.setattr(app_main.settings, "RATE_REFRESH_INTERVAL", 0.01)
+    monkeypatch.setattr(app_main, "_refresh_once", fake_refresh_once)
+    monkeypatch.setattr(app_main.asyncio, "sleep", fake_sleep)
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(app_main.refresh_rates_forever())
-    assert len(calls) == 2
+    assert sleeps == [86400, 3600, 3600, 86400]
+
+
+def _run_refresh_once():
+    async def run():
+        try:
+            return await app_main._refresh_once()
+        finally:
+            await engine.dispose()
+    return asyncio.run(run())
+
+
+def _seed_old_rates():
+    old = datetime.utcnow() - timedelta(days=2)
+    with sync_engine.begin() as conn:
+        for base, quote in [("EUR", "RSD"), ("BTC", "EUR")]:
+            conn.execute(ExchangeRate.__table__.insert().values(
+                base=base, quote=quote, rate=1, fetched_at=old))
+
+
+def test_refresh_once_is_ok_when_every_rate_was_updated(monkeypatch):
+    _seed_old_rates()
+
+    async def fresh_refresh(session):
+        await session.execute(update(ExchangeRate).values(fetched_at=datetime.utcnow()))
+        await session.commit()
+        return 2
+
+    monkeypatch.setattr(app_main, "refresh_exchange_rates", fresh_refresh)
+    assert _run_refresh_once() is True
+
+
+def test_refresh_once_fails_when_a_source_left_rates_stale(monkeypatch):
+    # e.g. CoinGecko was down: fiat updated, BTC/EUR kept its old timestamp
+    _seed_old_rates()
+
+    async def fiat_only(session):
+        await session.execute(
+            update(ExchangeRate).where(ExchangeRate.base == "EUR").values(fetched_at=datetime.utcnow()))
+        await session.commit()
+        return 1
+
+    monkeypatch.setattr(app_main, "refresh_exchange_rates", fiat_only)
+    assert _run_refresh_once() is False
+
+
+def test_refresh_once_fails_on_an_exception(monkeypatch):
+    async def broken(session):
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(app_main, "refresh_exchange_rates", broken)
+    assert _run_refresh_once() is False

@@ -12,8 +12,19 @@ function unitFor(rate) {
 }
 
 // The backend sends naive UTC datetimes.
+function parseUtc(iso) {
+  return Date.parse(/Z|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`);
+}
+
+// "2026-12-03 14:05 UTC"
+function utcText(iso) {
+  const ts = parseUtc(iso);
+  if (Number.isNaN(ts)) return "";
+  return `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
 function agoText(iso) {
-  const ts = Date.parse(/Z|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`);
+  const ts = parseUtc(iso);
   if (Number.isNaN(ts)) return "";
   const min = Math.max(0, Math.round((Date.now() - ts) / 60000));
   if (min < 1) return "just now";
@@ -74,7 +85,7 @@ export default function ExchangeRates() {
       <div style={S.settingsCard}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, color: "#636366", marginBottom: 4 }}>
           <span style={refreshError ? warnSt : undefined}>
-            {refreshError ? "Refresh failed" : ratesFetchedAt ? `Updated ${agoText(ratesFetchedAt)}` : "No rates loaded"}
+            {refreshError ? "Refresh failed" : ratesFetchedAt ? `Updated ${utcText(ratesFetchedAt)} (${agoText(ratesFetchedAt)})` : "No rates loaded"}
           </span>
           <button onClick={onRefresh} disabled={refreshing}
             style={{ background: "none", border: "none", color: "#2A9EF4", fontSize: 13, fontWeight: 600, cursor: refreshing ? "default" : "pointer", padding: "4px 0" }}>
