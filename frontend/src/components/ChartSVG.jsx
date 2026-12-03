@@ -15,11 +15,11 @@ export default function ChartSVG({ data, width = 340, height = 160, currencySymb
   if (!data.length) return null;
 
   const values = data.map((d) => d.value);
-  // The y-axis spans at least MIN_SPAN of the largest value, centred on the
+  // The y-axis spans at least MIN_SPAN of the largest magnitude, centred on the
   // data, so a 1% wobble stays small instead of filling the whole height.
   const lo = Math.min(...values);
   const hi = Math.max(...values);
-  const range = Math.max(hi - lo, Math.abs(hi) * MIN_SPAN) || 1;
+  const range = Math.max(hi - lo, Math.max(Math.abs(lo), Math.abs(hi)) * MIN_SPAN) || 1;
   const min = (lo + hi) / 2 - range / 2;
   const padTop = 30;
   const padBot = 10;

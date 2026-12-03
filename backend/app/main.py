@@ -20,15 +20,12 @@ async def lifespan(app: FastAPI):
         from app import models  # noqa: F401
         await conn.run_sync(Base.metadata.create_all)
 
-    # Seed exchange rates on startup
-    try:
-        async with async_session() as session:
-            count = await refresh_exchange_rates(session)
-            logger.info("Startup: loaded %d exchange rates", count)
-    except Exception:
-        logger.exception("Startup: failed to load exchange rates (will retry in the background)")
-
-    refresher = asyncio.create_task(refresh_rates_forever())
+    # Seed exchange rates on startup; if that leaves them stale, the
+    # background task retries hourly instead of waiting a day.
+    fresh = await _refresh_once()
+    if not fresh:
+        logger.warning("Startup: exchange rates are stale, retrying in the background")
+    refresher = asyncio.create_task(refresh_rates_forever(fresh))
     try:
         yield
     finally:
@@ -37,21 +34,22 @@ async def lifespan(app: FastAPI):
             await refresher
 
 
-async def refresh_rates_forever() -> None:
+async def refresh_rates_forever(fresh: bool) -> None:
     """Refresh all cached rates every RATE_REFRESH_INTERVAL (a day by default).
 
     Without this the rates only moved when the backend restarted, so the
     portfolio total and today's chart point stood still between deploys.
-    A refresh that leaves any tracked rate stale (an API was down) is
-    retried after RATE_RETRY_INTERVAL instead of waiting a whole day.
+    While any tracked rate is stale (an API was down), including right after
+    startup, it retries every RATE_RETRY_INTERVAL instead of waiting a day.
+    `fresh` is the outcome of the previous refresh.
     """
     while True:
-        await asyncio.sleep(settings.RATE_REFRESH_INTERVAL)
-        while not await _refresh_once():
-            logger.warning(
-                "Exchange rates still stale, retrying in %ss", settings.RATE_RETRY_INTERVAL
-            )
+        if fresh:
+            await asyncio.sleep(settings.RATE_REFRESH_INTERVAL)
+        else:
+            logger.warning("Exchange rates stale, retrying in %ss", settings.RATE_RETRY_INTERVAL)
             await asyncio.sleep(settings.RATE_RETRY_INTERVAL)
+        fresh = await _refresh_once()
 
 
 async def _refresh_once() -> bool:

@@ -8,7 +8,7 @@ from app import main as app_main
 from app.database import engine
 from app.models import ExchangeRate
 from app.services.snapshots import _resolve_rate
-from conftest import auth, sync_engine
+from conftest import auth, start_app, stop_app, sync_engine
 from test_api import add_txn, seed_rate
 
 
@@ -48,8 +48,8 @@ def test_portfolio_in_rsd_values_crypto_through_eur(client):
     assert body["total_value"] == pytest.approx(0.5 * 50000 * 117)
 
 
-def test_refresh_waits_a_day_then_retries_hourly_until_fresh(monkeypatch):
-    results = iter([False, False, True])
+def _run_loop(monkeypatch, fresh_at_start, results, stop_after):
+    results = iter(results)
     sleeps = []
 
     async def fake_refresh_once():
@@ -57,15 +57,41 @@ def test_refresh_waits_a_day_then_retries_hourly_until_fresh(monkeypatch):
 
     async def fake_sleep(seconds):
         sleeps.append(seconds)
-        if len(sleeps) == 4:
+        if len(sleeps) == stop_after:
             raise asyncio.CancelledError
 
     monkeypatch.setattr(app_main, "_refresh_once", fake_refresh_once)
     monkeypatch.setattr(app_main.asyncio, "sleep", fake_sleep)
-
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(app_main.refresh_rates_forever())
+        asyncio.run(app_main.refresh_rates_forever(fresh_at_start))
+    return sleeps
+
+
+def test_refresh_waits_a_day_then_retries_hourly_until_fresh(monkeypatch):
+    sleeps = _run_loop(monkeypatch, True, [False, False, True], stop_after=4)
     assert sleeps == [86400, 3600, 3600, 86400]
+
+
+def test_stale_rates_at_startup_are_retried_hourly(monkeypatch):
+    # e.g. a deploy while CoinGecko was down: don't wait a day for the first retry
+    sleeps = _run_loop(monkeypatch, False, [False, True], stop_after=3)
+    assert sleeps == [3600, 3600, 86400]
+
+
+def test_lifespan_starts_the_loop_with_the_startup_outcome(monkeypatch):
+    seen = []
+
+    async def fake_refresh_once():
+        return False
+
+    async def fake_forever(fresh):
+        seen.append(fresh)
+
+    monkeypatch.setattr(app_main, "_refresh_once", fake_refresh_once)
+    monkeypatch.setattr(app_main, "refresh_rates_forever", fake_forever)
+    with start_app() as c:
+        stop_app(c)
+    assert seen == [False]
 
 
 def _run_refresh_once():
