@@ -36,7 +36,21 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
 
           PORT="${SSH_PORT:-22}"
-          ssh-keyscan -p "$PORT" "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          # The Pi sometimes answers slowly; keyscan's default 5s timeout then
+          # failed the whole deploy without a word. Wait longer, retry, and
+          # say what happened.
+          for attempt in 1 2 3 4 5; do
+            if keys=$(ssh-keyscan -T 20 -p "$PORT" "$SSH_HOST" 2>/tmp/keyscan.err) && [ -n "$keys" ]; then
+              printf '%s\n' "$keys" >> ~/.ssh/known_hosts
+              break
+            fi
+            echo "::warning::ssh-keyscan attempt $attempt failed: $(grep -v '^#' /tmp/keyscan.err | tail -n 1)"
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::Could not reach the Pi's SSH port after 5 attempts"
+              exit 1
+            fi
+            sleep 15
+          done
 
           # On the Pi: remember the current commit, update to latest main, then
           # build + health-check via scripts/deploy.sh. If it reports failure (it
