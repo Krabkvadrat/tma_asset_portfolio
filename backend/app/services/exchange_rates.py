@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -130,6 +130,17 @@ async def refresh_exchange_rates(session: AsyncSession) -> int:
     total = fiat_count + crypto_count
     logger.info("Exchange rate refresh complete: %d rates updated", total)
     return total
+
+
+async def oldest_rate_fetch(session: AsyncSession) -> datetime | None:
+    """When the stalest cached rate between tracked currencies was fetched (UTC)."""
+    tracked = set(settings.FIAT_CURRENCIES) | CRYPTO_SYMBOLS
+    result = await session.execute(
+        select(func.min(ExchangeRate.fetched_at)).where(
+            ExchangeRate.base.in_(tracked), ExchangeRate.quote.in_(tracked)
+        )
+    )
+    return result.scalar_one_or_none()
 
 
 async def get_rate(session: AsyncSession, base: str, quote: str) -> float:
