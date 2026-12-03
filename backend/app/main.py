@@ -1,5 +1,7 @@
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+import time
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,9 +26,34 @@ async def lifespan(app: FastAPI):
             count = await refresh_exchange_rates(session)
             logger.info("Startup: loaded %d exchange rates", count)
     except Exception:
-        logger.exception("Startup: failed to load exchange rates (will retry on first request)")
+        logger.exception("Startup: failed to load exchange rates (will retry in the background)")
 
-    yield
+    refresher = asyncio.create_task(refresh_rates_forever())
+    try:
+        yield
+    finally:
+        refresher.cancel()
+        with suppress(asyncio.CancelledError):
+            await refresher
+
+
+async def refresh_rates_forever() -> None:
+    """Keep cached rates fresh: crypto every CRYPTO_CACHE_TTL, fiat every FIAT_CACHE_TTL.
+
+    Without this the rates only moved when the backend restarted, so the
+    portfolio total and today's chart point stood still between deploys.
+    """
+    last_fiat = time.monotonic()
+    while True:
+        await asyncio.sleep(settings.CRYPTO_CACHE_TTL)
+        fiat_due = time.monotonic() - last_fiat >= settings.FIAT_CACHE_TTL
+        try:
+            async with async_session() as session:
+                await refresh_exchange_rates(session, fiat=fiat_due, crypto=True)
+        except Exception:
+            logger.exception("Background exchange-rate refresh failed")
+        if fiat_due:
+            last_fiat = time.monotonic()
 
 
 app = FastAPI(title="Portfolio Tracker API", lifespan=lifespan)

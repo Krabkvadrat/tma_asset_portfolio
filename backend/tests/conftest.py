@@ -72,7 +72,7 @@ def auth(user_id: int = 1) -> dict[str, str]:
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     """Exchange-rate refresh calls external APIs; tests seed rates directly."""
-    async def fake_refresh(session):
+    async def fake_refresh(session, fiat=True, crypto=True):
         return 0
 
     monkeypatch.setattr(app_main, "refresh_exchange_rates", fake_refresh)

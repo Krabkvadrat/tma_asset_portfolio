@@ -207,16 +207,25 @@ export const useStore = create((set, get) => ({
   },
 
   // Rate from `currency` to the display currency, or null when none is cached.
+  // Pairs no source quotes directly (CoinGecko has no RSD) go through EUR or USD.
   rateFor: (currency) => {
     const { displayCurrency, rates } = get();
-    if (currency === displayCurrency) return 1;
-    const table = rates[currency];
-    if (table && table[displayCurrency] !== undefined) {
-      return table[displayCurrency];
-    }
-    const inverseTable = rates[displayCurrency];
-    if (inverseTable && inverseTable[currency] !== undefined && inverseTable[currency] !== 0) {
-      return 1 / inverseTable[currency];
+    const direct = (base, quote) => {
+      if (base === quote) return 1;
+      const table = rates[base];
+      if (table && table[quote] !== undefined) return table[quote];
+      const inverseTable = rates[quote];
+      if (inverseTable && inverseTable[base] !== undefined && inverseTable[base] !== 0) {
+        return 1 / inverseTable[base];
+      }
+      return null;
+    };
+    const rate = direct(currency, displayCurrency);
+    if (rate !== null) return rate;
+    for (const pivot of ["EUR", "USD"]) {
+      const first = direct(currency, pivot);
+      const second = direct(pivot, displayCurrency);
+      if (first !== null && second !== null) return first * second;
     }
     return null;
   },

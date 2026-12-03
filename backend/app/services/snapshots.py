@@ -19,16 +19,41 @@ ASSET_TYPE_META = {
 }
 
 
-def _resolve_rate(
+# Currencies every source quotes, used to bridge pairs no source has directly
+# (CoinGecko has no RSD price, so BTC→RSD goes BTC→EUR→RSD).
+PIVOT_CURRENCIES = ("EUR", "USD")
+
+
+def _direct_rate(
     rates: dict[tuple[str, str], float], base: str, quote: str
-) -> float:
+) -> float | None:
     if base == quote:
         return 1.0
     if (base, quote) in rates:
         return rates[(base, quote)]
     if (quote, base) in rates and rates[(quote, base)] != 0:
         return 1.0 / rates[(quote, base)]
+    return None
+
+
+def _resolve_rate(
+    rates: dict[tuple[str, str], float], base: str, quote: str
+) -> float:
+    rate = _direct_rate(rates, base, quote)
+    if rate is not None:
+        return rate
+    for pivot in PIVOT_CURRENCIES:
+        first = _direct_rate(rates, base, pivot)
+        second = _direct_rate(rates, pivot, quote)
+        if first is not None and second is not None:
+            return first * second
+    if (base, quote) not in _warned_missing:
+        _warned_missing.add((base, quote))
+        logger.warning("No rate for %s/%s, counting it 1:1", base, quote)
     return 1.0
+
+
+_warned_missing: set[tuple[str, str]] = set()
 
 
 async def _load_rates(session: AsyncSession) -> dict[tuple[str, str], float]:

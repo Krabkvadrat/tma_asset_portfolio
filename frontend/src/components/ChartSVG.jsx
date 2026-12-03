@@ -7,15 +7,20 @@ function formatDate(d) {
   return `${months[parseInt(parts[1]) - 1]} ${parseInt(parts[2])}, ${parts[0]}`;
 }
 
+const MIN_SPAN = 0.1;
+
 export default function ChartSVG({ data, width = 340, height = 160, currencySymbol }) {
   const [hover, setHover] = useState(null);
   const svgRef = useRef(null);
   if (!data.length) return null;
 
   const values = data.map((d) => d.value);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const range = max - min || 1;
+  // The y-axis spans at least MIN_SPAN of the largest value, centred on the
+  // data, so a 1% wobble stays small instead of filling the whole height.
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const range = Math.max(hi - lo, Math.abs(hi) * MIN_SPAN) || 1;
+  const min = (lo + hi) / 2 - range / 2;
   const padTop = 30;
   const padBot = 10;
 
