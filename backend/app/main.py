@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import time
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
@@ -38,22 +37,18 @@ async def lifespan(app: FastAPI):
 
 
 async def refresh_rates_forever() -> None:
-    """Keep cached rates fresh: crypto every CRYPTO_CACHE_TTL, fiat every FIAT_CACHE_TTL.
+    """Refresh all cached rates every RATE_REFRESH_INTERVAL (a day by default).
 
     Without this the rates only moved when the backend restarted, so the
     portfolio total and today's chart point stood still between deploys.
     """
-    last_fiat = time.monotonic()
     while True:
-        await asyncio.sleep(settings.CRYPTO_CACHE_TTL)
-        fiat_due = time.monotonic() - last_fiat >= settings.FIAT_CACHE_TTL
+        await asyncio.sleep(settings.RATE_REFRESH_INTERVAL)
         try:
             async with async_session() as session:
-                await refresh_exchange_rates(session, fiat=fiat_due, crypto=True)
+                await refresh_exchange_rates(session)
         except Exception:
             logger.exception("Background exchange-rate refresh failed")
-        if fiat_due:
-            last_fiat = time.monotonic()
 
 
 app = FastAPI(title="Portfolio Tracker API", lifespan=lifespan)

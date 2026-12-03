@@ -120,13 +120,11 @@ async def _fetch_crypto_rates(client: httpx.AsyncClient, session: AsyncSession) 
     return count
 
 
-async def refresh_exchange_rates(
-    session: AsyncSession, fiat: bool = True, crypto: bool = True
-) -> int:
-    """Fetch and cache exchange rates (fiat and/or crypto)."""
+async def refresh_exchange_rates(session: AsyncSession) -> int:
+    """Fetch and cache all exchange rates (fiat + crypto)."""
     async with httpx.AsyncClient(timeout=15.0) as client:
-        fiat_count = await _fetch_fiat_rates(client, session) if fiat else 0
-        crypto_count = await _fetch_crypto_rates(client, session) if crypto else 0
+        fiat_count = await _fetch_fiat_rates(client, session)
+        crypto_count = await _fetch_crypto_rates(client, session)
 
     await session.commit()
     total = fiat_count + crypto_count

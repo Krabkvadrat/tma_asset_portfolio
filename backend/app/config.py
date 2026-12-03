@@ -20,6 +20,8 @@ class Settings(BaseSettings):
 
     FIAT_CACHE_TTL: int = 3600
     CRYPTO_CACHE_TTL: int = 300
+    # How often the backend refreshes all cached rates (fiat and crypto), in seconds.
+    RATE_REFRESH_INTERVAL: int = 86400
 
     ALLOWED_USER_IDS: list[int] = [325222201]
 

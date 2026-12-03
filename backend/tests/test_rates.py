@@ -44,38 +44,34 @@ def test_portfolio_in_rsd_values_crypto_through_eur(client):
     assert body["total_value"] == pytest.approx(0.5 * 50000 * 117)
 
 
-def test_background_refresh_runs_crypto_often_and_fiat_on_its_own_ttl(monkeypatch):
+def test_background_refresh_runs_every_interval(monkeypatch):
     calls = []
 
-    async def fake_refresh(session, fiat=True, crypto=True):
-        calls.append((fiat, crypto))
-        if len(calls) == 4:
+    async def fake_refresh(session):
+        calls.append(1)
+        if len(calls) == 3:
             raise asyncio.CancelledError
         return 0
 
     monkeypatch.setattr(app_main, "refresh_exchange_rates", fake_refresh)
-    monkeypatch.setattr(app_main.settings, "CRYPTO_CACHE_TTL", 0.01)
-    monkeypatch.setattr(app_main.settings, "FIAT_CACHE_TTL", 0.025)
+    monkeypatch.setattr(app_main.settings, "RATE_REFRESH_INTERVAL", 0.01)
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(app_main.refresh_rates_forever())
-
-    assert all(crypto for _, crypto in calls)
-    assert [fiat for fiat, _ in calls].count(True) in (1, 2)
-    assert calls[0] == (False, True)
+    assert len(calls) == 3
 
 
 def test_background_refresh_survives_a_failure(monkeypatch):
     calls = []
 
-    async def flaky_refresh(session, fiat=True, crypto=True):
+    async def flaky_refresh(session):
         calls.append(1)
         if len(calls) == 1:
             raise RuntimeError("CoinGecko is down")
         raise asyncio.CancelledError
 
     monkeypatch.setattr(app_main, "refresh_exchange_rates", flaky_refresh)
-    monkeypatch.setattr(app_main.settings, "CRYPTO_CACHE_TTL", 0.01)
+    monkeypatch.setattr(app_main.settings, "RATE_REFRESH_INTERVAL", 0.01)
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(app_main.refresh_rates_forever())
